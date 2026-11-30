@@ -287,7 +287,7 @@ export async function getAccountAutomationSettings(env: Env): Promise<AccountAut
     if (!item || typeof item.nickname !== "string" || !item.nickname.trim()) {
       throw new Error(`${CONFIG_UNREADABLE}: saved account settings contain an invalid entry.`);
     }
-    for (const field of ["sync_enabled", "backfill_enabled", "audit_enabled"]) {
+    for (const field of ["sync_enabled", "backfill_enabled", "audit_enabled", "pending_cleared"]) {
       if (item[field] !== undefined && typeof item[field] !== "boolean") {
         throw new Error(`${CONFIG_UNREADABLE}: saved setting ${field} for ${item.nickname} is not a boolean.`);
       }
@@ -304,7 +304,8 @@ export async function getAccountAutomationSettings(env: Env): Promise<AccountAut
       sync_enabled: override.sync_enabled !== undefined ? override.sync_enabled : defaults.sync_enabled,
       backfill_enabled: override.backfill_enabled !== undefined ? override.backfill_enabled : defaults.backfill_enabled,
       sync_frequency_minutes: SYNC_FREQUENCY_OPTIONS.includes(freq) ? freq : defaults.sync_frequency_minutes,
-      audit_enabled: override.audit_enabled !== undefined ? override.audit_enabled : defaults.audit_enabled
+      audit_enabled: override.audit_enabled !== undefined ? override.audit_enabled : defaults.audit_enabled,
+      pending_cleared: override.pending_cleared === true
     };
   });
 }
@@ -341,7 +342,7 @@ export async function putAccountAutomationSettings(env: Env, settings: any[], ac
       if (!item || typeof item.nickname !== "string" || !item.nickname.trim()) {
         throw new Error(`${CONFIG_UNREADABLE}: saved account settings contain an invalid entry.`);
       }
-      for (const field of ["sync_enabled", "backfill_enabled", "audit_enabled"]) {
+      for (const field of ["sync_enabled", "backfill_enabled", "audit_enabled", "pending_cleared"]) {
         if (item[field] !== undefined && typeof item[field] !== "boolean") {
           throw new Error(`${CONFIG_UNREADABLE}: saved setting ${field} for ${item.nickname} is not a boolean.`);
         }
@@ -352,7 +353,7 @@ export async function putAccountAutomationSettings(env: Env, settings: any[], ac
   if (!Array.isArray(settings)) throw new Error("settings must be an array");
   for (const item of settings) {
     if (!item || typeof item.nickname !== "string" || !item.nickname.trim()) throw new Error("Every setting requires a nickname.");
-    for (const field of ["sync_enabled", "backfill_enabled", "audit_enabled"]) {
+    for (const field of ["sync_enabled", "backfill_enabled", "audit_enabled", "pending_cleared"]) {
       if (item[field] !== undefined && typeof item[field] !== "boolean") throw new Error(`${field} must be a boolean.`);
     }
     if (item.sync_frequency_minutes !== undefined &&
@@ -383,7 +384,8 @@ export async function putAccountAutomationSettings(env: Env, settings: any[], ac
         SYNC_FREQUENCY_OPTIONS.includes(freq) ? freq
         : SYNC_FREQUENCY_OPTIONS.includes(prevFreq) ? prevFreq
         : defaults.sync_frequency_minutes,
-      audit_enabled: pick(input.audit_enabled, prev.audit_enabled, defaults.audit_enabled)
+      audit_enabled: pick(input.audit_enabled, prev.audit_enabled, defaults.audit_enabled),
+      pending_cleared: pick(input.pending_cleared, prev.pending_cleared, false)
     };
   });
 

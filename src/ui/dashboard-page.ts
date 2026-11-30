@@ -1063,7 +1063,8 @@ async function loadAccounts(force) {
         '<div><span class="field-label">Frequency</span><select aria-label="Frequency" data-f="sync_frequency_minutes">' + freq + "</select></div>" +
         (r.is_credit_card
           ? '<div><span class="small">Cards always import from the recent window (safety net); there is no switch for it.</span></div>'
-          : '<div><label class="inline"><input type="checkbox" data-f="backfill_enabled"' + (st.backfill_enabled ? " checked" : "") + ' /> Import from the recent window (safety net)</label></div>') +
+          : '<div><label class="inline"><input type="checkbox" data-f="backfill_enabled"' + (st.backfill_enabled ? " checked" : "") + ' /> Import from the recent window (safety net)</label></div>' +
+            '<div><label class="inline"><input type="checkbox" data-f="pending_cleared"' + (st.pending_cleared ? " checked" : "") + ' /> Book pending charges as cleared</label><span class="small">A pending charge already comes out of the available balance. It is still updated or removed when the bank changes or drops it.</span></div>') +
         '<div><label class="inline"><input type="checkbox" data-f="audit_enabled"' + (st.audit_enabled !== false ? " checked" : "") + ' /> Include in health checks (read-only)</label></div>' +
         '<div><label class="inline"><input type="checkbox" data-f="is_credit_card"' + (r.is_credit_card ? " checked" : "") + ' /> Credit card</label></div>' +
 
@@ -1094,7 +1095,7 @@ async function saveAccounts(btn) {
     if (val("plaid_access_token")) row.plaid_access_token = val("plaid_access_token");
     if (val("payment_last4") !== undefined) row.payment_match = { last4: val("payment_last4"), words: val("payment_words") };
     accounts.push(row);
-    settings.push({ nickname: r.nickname, sync_enabled: val("sync_enabled"), backfill_enabled: val("backfill_enabled"), sync_frequency_minutes: Number(val("sync_frequency_minutes")), audit_enabled: val("audit_enabled") });
+    settings.push({ nickname: r.nickname, sync_enabled: val("sync_enabled"), backfill_enabled: val("backfill_enabled"), sync_frequency_minutes: Number(val("sync_frequency_minutes")), audit_enabled: val("audit_enabled"), pending_cleared: val("pending_cleared") });
   });
   // Two checks before writing: accounts whose sync is being turned on (their YNAB balance has
   // to match the bank first), and one YNAB account fed by two bank accounts (imports twice).

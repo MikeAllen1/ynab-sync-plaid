@@ -220,10 +220,13 @@ export async function loadRoutingContext(env: Env, readOnly = false): Promise<Ro
 // Skip rules are evaluated FIRST for every charge. (Previously transfers and income
 // returned before the rules ran, so a paycheck categorized INCOME or a Zelle
 // categorized TRANSFER_IN was imported despite its skip rule.)
-export function desiredForPlaid(t: PlaidTransaction, acct: AccountConfig, skipRules: SkipRule[], ctx: RoutingContext): DesiredSpec {
+// pendingCleared: the account's "count pending as cleared" setting (checking accounts only:
+// a pending charge already comes out of the available balance). The charge is still
+// tracked as pending by its import id; only YNAB's cleared mark differs.
+export function desiredForPlaid(t: PlaidTransaction, acct: AccountConfig, skipRules: SkipRule[], ctx: RoutingContext, pendingCleared = false): DesiredSpec {
   const kind = classifyTransfer(t);
   const milli = Math.round(-t.amount * 1000);
-  const cleared: "cleared" | "uncleared" = t.pending ? "uncleared" : "cleared";
+  const cleared: "cleared" | "uncleared" = t.pending && !(pendingCleared && !isCreditCardAccount(acct)) ? "uncleared" : "cleared";
   const base = { account_id: acct.ynab_account_id, date: t.date, amount: milli, cleared };
 
   if (isCreditCardAccount(acct) && isCardPaymentFor(acct, t)) {
@@ -243,7 +246,7 @@ export function desiredForPlaid(t: PlaidTransaction, acct: AccountConfig, skipRu
     // bank's available balance already has). It is marked cleared when it posts.
     // Only if the card's YNAB transfer payee can't be read this run is it held back,
     // so it is never booked as a plain outflow by mistake.
-    if (t.pending && target && payeeId) return { row: { ...base, payee_name: "", payee_id: payeeId, cleared: "uncleared", memo: "Pending" } };
+    if (t.pending && target && payeeId) return { row: { ...base, payee_name: "", payee_id: payeeId, cleared, memo: "Pending" } };
     if (t.pending && target) return { skip: "card payment pending; booked once the card's transfer payee can be read", skipKind: "pending_card_payment" };
     if (t.pending) return { row: { ...base, payee_name: untrackedCardPayee(t), memo: "Pending" } };
     if (payeeId) return { row: { ...base, payee_name: "", payee_id: payeeId, cleared: "cleared" } };
@@ -262,7 +265,7 @@ export function desiredForPlaid(t: PlaidTransaction, acct: AccountConfig, skipRu
       const other = resolveAccountTransfer(t, acct, ctx);
       const payeeId = other ? (ctx.accountPayeeByNickname[other.nickname] || null) : null;
       // Booked right away (uncleared while pending), like a card payment.
-      if (payeeId) return { row: { ...base, payee_name: "", payee_id: payeeId, cleared: t.pending ? "uncleared" : "cleared", memo: t.pending ? "Pending" : undefined } };
+      if (payeeId) return { row: { ...base, payee_name: "", payee_id: payeeId, cleared, memo: t.pending ? "Pending" : undefined } };
       // The other account is yours, but its YNAB transfer payee couldn't be read this
       // run: hold it rather than book a plain outflow that is never corrected.
       if (other && !ctx.ok) return { skip: "transfer to your other account; booked once its YNAB transfer payee can be read", skipKind: "pending_transfer" };
@@ -680,6 +683,8 @@ export async function fetchPlaidSyncDeltas(env: Env, acct: AccountConfig, origin
 
 export async function syncAccountEngine(env: Env, acct: AccountConfig, skipRules: SkipRule[], options: SyncOptions = {}): Promise<any> {
   const isCard = isCreditCardAccount(acct);
+  // "Count pending as cleared" (checking only): pending charges are booked cleared.
+  const pendingCleared = !isCard && options.accountSetting?.pending_cleared === true;
   const pid = acct.plaid_account_id;
   const cursorKey = `cursor:${pid}`;
   const postedKey = `posted:${pid}`;
@@ -812,7 +817,7 @@ export async function syncAccountEngine(env: Env, acct: AccountConfig, skipRules
   const rulePosted: PlaidTransaction[] = [];     // skipped by your rules (front-loaded), posted at the bank
   const heldTransfers: PlaidTransaction[] = [];  // payments/transfers held only because YNAB's account list couldn't be read
   for (const [L, t] of current) {
-    const spec = desiredForPlaid(t, acct, skipRules, ctx);
+    const spec = desiredForPlaid(t, acct, skipRules, ctx, pendingCleared);
     if (spec.skip && !t.pending && isInSideKind(spec.skipKind)) inSidePosted.push(t);
     if (spec.skip && !t.pending && spec.skipKind === "rule") rulePosted.push(t);
     if (spec.skip && isHeldTransferKind(spec.skipKind)) heldTransfers.push(t);
@@ -1183,6 +1188,10 @@ export async function syncAccountEngine(env: Env, acct: AccountConfig, skipRules
       if (want.cleared === "cleared" && String(r.memo || "").toLowerCase() === "pending") patch.memo = null;
     } else if (!it.t.pending && Number(r.amount) !== want.amount) {
       patch.amount = want.amount; // Plaid modified a posted amount
+    } else if (pendingCleared && it.t.pending && r.cleared === "cleared" && isWorkerPendingOrigin(r)) {
+      // Booked cleared only because the account counts pending as cleared: still the bank's.
+      if (Number(r.amount) !== want.amount) patch.amount = want.amount;
+      if (r.date !== want.date) patch.date = want.date;
     }
     // A row you marked cleared yourself while the charge was still pending keeps the
     // worker's "Pending" note; once the bank posts it, the note is wrong, so drop it.
@@ -1346,6 +1355,20 @@ export async function syncAccountEngine(env: Env, acct: AccountConfig, skipRules
       reason = "Plaid removed the pending charge";
     }
     if (reason) { deletes.push({ row: r, reason }); deleteIds.add(r.id); }
+  }
+  // P7c "count pending as cleared": a row the worker booked from a pending charge and that is
+  // cleared (not uncleared, so P7 above doesn't see it). By now any charge the bank still
+  // reports, pending or posted, has claimed its row; one that nothing claimed and whose charge
+  // the bank no longer reports at all was dropped. Only with clear evidence: the full window
+  // was read and the row is inside it, or Plaid said it removed that very charge. A row with
+  // no known owner is left alone.
+  if (pendingCleared) {
+    for (const r of snapshot) {
+      if (claimed.has(r.id) || deleteIds.has(r.id) || r.cleared !== "cleared" || !isWorkerPendingOrigin(r)) continue;
+      const owner = own.ownerOf.get(r.id);
+      if (!owner || liveKeys.has(owner) || currentPendingL.has(owner)) continue;
+      if ((windowOk && r.date > windowStart) || removedIds.has(owner)) { deletes.push({ row: r, reason: "no longer at the bank (dropped while pending)" }); deleteIds.add(r.id); }
+    }
   }
 
   const plan = {
