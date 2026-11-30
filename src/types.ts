@@ -239,6 +239,10 @@ export interface AccountAutomationSetting {
   // check). Independent of sync: an account can be audited while the worker never
   // writes to it (e.g. an account YNAB Direct Import already feeds).
   audit_enabled: boolean;
+  // Checking accounts: book pending charges cleared (a pending charge already comes out of
+  // the available balance). They are still updated or removed when the bank changes or
+  // drops them. Ignored for credit cards. Off unless turned on.
+  pending_cleared?: boolean;
 }
 
 export interface SkippedIncomeRecord {
